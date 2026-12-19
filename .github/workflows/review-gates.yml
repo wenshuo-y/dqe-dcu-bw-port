@@ -30,7 +30,7 @@ jobs:
           set -e
           n=0
           while IFS= read -r f; do
-            python3 -m py_compile "$f"
+            PYTHONPYCACHEPREFIX=/tmp/pycache python3 -m py_compile "$f"
             n=$((n+1))
           done < <(find bw-port dcu-port -name '*.py' -type f)
           echo "$n python files checked"
@@ -43,22 +43,30 @@ jobs:
                      -o -name '*.tar' -o -name '*.tar.gz' -o -name '*.tgz' \) -print | wc -l)
           test "$bad" = "0"
 
-      - name: Result tables are well formed
+      - name: Result tables parse as CSV with a consistent column count
         run: |
-          set -e
-          for f in bw-port/BW41-44.csv bw-port/BW41-43.csv bw-port/BW38-40.csv; do
-            awk -F',' 'NR==1 {n=NF} NF!=n {exit 1} END {print FILENAME, NR-1, "rows", n, "cols"}' "$f"
-          done
-          for f in bw-port/*/*.tsv bw-port/V3*/*.csv; do
-            [ -f "$f" ] || continue
-            awk -F',' 'NR==1 {n=NF} NF!=n {exit 1} END {}' "$f" 2>/dev/null || true
-          done
-          echo tables-ok
+          python3 - <<'PY'
+          import csv, glob, sys
+          bad = 0
+          for f in sorted(glob.glob('bw-port/*.csv') + glob.glob('bw-port/V3*/*.csv')):
+              with open(f, newline='', encoding='utf-8-sig') as fh:
+                  rows = list(csv.reader(fh))
+              if not rows:
+                  print('EMPTY', f); bad += 1; continue
+              n = len(rows[0])
+              if any(len(r) != n for r in rows):
+                  print('RAGGED', f, [len(r) for r in rows]); bad += 1
+              else:
+                  print(f'{f}: {len(rows)-1} data rows, {n} cols, header={rows[0][0]!r}')
+          if bad:
+              sys.exit(1)
+          print('tables-ok')
+          PY
 
-      - name: Cleaning after py_compile
+      - name: Working tree stays clean after checks
         run: |
-          find . -name '__pycache__' -type d -prune -exec rm -rf {} +
-          git status --short && test -z "$(git status --porcelain)"
+          git status --short
+          test -z "$(git status --porcelain)"
 
   review:
     # Pull request review label; CODEOWNERS routing is in .github/CODEOWNERS
