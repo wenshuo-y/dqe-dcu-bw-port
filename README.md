@@ -20,6 +20,7 @@ HIP/rocBLAS/hipFFT equivalents (a `hip` runtime shim) and wires them into the QE
 | `bw-port/BW38-40.csv`, `BW41-43.csv`, `BW41-44.csv`, `BW41-45.csv` | per-module wall-time tables for V38–V45 |
 | `bw-port/V41-44-NOTES.md` | per-version notes and pitfalls for V41–V44 |
 | `bw-port/V45-vs-A800.csv`, `docs/V45-vs-A800.md` | V45 vs A800 per-module timing comparison and remaining-gap analysis |
+| `docs/V46-V55-PLAN.md` | V46–V55 plan: same-name small items first, then structural items |
 | `bw-port/Ag888/`, `bw-port/implement-stage/` | AgLi3H3 test-case inputs (`pw.in`, `ph.in`, checksums) and V32 stage notes |
 | `docs/HISTORY.md` | version-by-version history V1 → V45 and reading caveats |
 | `docs/CODE-REVIEW.md` | review workflow (in-session `/review`, PR CI, CODEOWNERS) |
