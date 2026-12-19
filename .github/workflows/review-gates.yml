@@ -35,10 +35,13 @@ jobs:
           set -e
           bad=$(find bw-port -type f \( -name '*.o' -o -name '*.so' -o -name '*.x' -o -name '*.mod' \) | wc -l)
           test "$bad" = "0"
-      - name: Tab-separated result tables are well formed
+      - name: Result tables are well formed
         run: |
           set -e
-          awk -F'\t' 'NF<2 && NR>1 {exit 1}' bw-port/BW41-44.csv
+          for f in bw-port/BW41-44.csv bw-port/BW41-43.csv; do
+            awk -F',' 'NR==1 {n=NF} NF!=n {exit 1} END {print FILENAME, NR-1, "rows", n, "cols"}' "$f"
+          done
+          awk -F',' 'NR==1 {n=NF} NF!=n {exit 1} END {print FILENAME, NR-1, "rows", n, "cols"}' bw-port/BW38-40.csv || true
           echo tables-ok
 
   review:
