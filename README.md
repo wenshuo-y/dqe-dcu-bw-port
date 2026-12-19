@@ -16,8 +16,8 @@ HIP/rocBLAS/hipFFT equivalents (a `hip` runtime shim) and wires them into the QE
 | `dcu-port/slurm/` | Z100SM era: one self-contained Slurm script per version, `qe-agli-v9.slurm` … `qe-agli-v30-888.slurm` (plus `v16a-888`) |
 | `dcu-port/helpers/` | `submit888.sh`, `submit888-gcc93.sh`, `PROJECT-DCU.md` (project notes) |
 | `bw-port/V31` … `bw-port/V37/` | BW partition early series: `bw31.sh` … `bw37.sh` with their `*.c/*.cpp/*.f90` helpers and measurement CSVs |
-| `bw-port/V38` … `bw-port/V50/` | BW partition optimization series (same format, off/on two-arm jobs) |
-| `bw-port/BW38-40.csv`, `BW41-43.csv`, `BW41-44.csv`, `BW41-45.csv`, `BW41-47.csv`, `BW41-50.csv` | per-module wall-time tables for V38–V50 |
+| `bw-port/V38` … `bw-port/V52/` | BW partition optimization series (same format, off/on two-arm jobs) |
+| `bw-port/BW38-40.csv`, `BW41-43.csv`, `BW41-44.csv`, `BW41-45.csv`, `BW41-47.csv`, `BW41-50.csv`, `BW41-52.csv` | per-module wall-time tables for V38–V52 |
 | `bw-port/V41-44-NOTES.md` | per-version notes and pitfalls for V41–V44 |
 | `bw-port/V45-vs-A800.csv`, `docs/V45-vs-A800.md` | V45 vs A800 per-module timing comparison and remaining-gap analysis |
 | `docs/V46-V55-PLAN.md` | V46–V55 plan: same-name small items first, then structural items |
@@ -43,6 +43,8 @@ HIP/rocBLAS/hipFFT equivalents (a `hip` runtime shim) and wires them into the QE
 | **V47** | V46 + per-(ik,iq) cache of the ortho weight matrix w + V8_CHECK cadence 128→512 | 111.82 | **110.32** | **1.50** |
 | **V49** | trimmed host copies (batch9 mode0 d2h rows + V33 init_us_2 hit copy only n rows) | 113.09 | **109.79** | **3.30** |
 | **V50** | fused orthogonalize inside run19 (device zgemm on the cached evq block, rocblas) | 109.82 | **106.99** | **2.83** |
+| V51 | (no gain) per-(ik,iq) weight table cache | 112.17 | 109.24 | 0.00 |
+| V52 | (no gain) per-(ik,iq) device w/occ cache | 121.16 | 118.06 | 0.00 |
 
 "off/on" are two arms of the same job; wall time is the QE `PHONON` timer, `tr2_ph=1e-20`.
 Numeric check for every V41–V47 arm pair: `dynmat` max abs delta ≤ 7.5e-8, phonon
