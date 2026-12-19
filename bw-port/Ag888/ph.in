@@ -1,0 +1,12 @@
+AgLi3H3 G single q
+&inputph
+ prefix='AgLi3H3'
+ outdir='./tmp'
+ tr2_ph=1.0d-20
+ alpha_mix(1)=0.3
+ trans=.true.
+ epsil=.false.
+ ldisp=.false.
+ fildyn='AgLi3H3.dyn'
+/
+0 0 0

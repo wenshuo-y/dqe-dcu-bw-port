@@ -1,0 +1,1 @@
+WSL syntax and embedded Python compile PASS. Mock Slurm GRES and mock jsub PASS. No-device worker failed as intended. Archive and input hashes PASS. Same-family provisional audit. Hardware not tested.

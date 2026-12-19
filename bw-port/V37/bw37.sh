@@ -1,0 +1,1034 @@
+#!/bin/bash -l
+set -eo pipefail
+part=hx1hdnormal
+root="$HOME/DM-QE-DCU"
+if [[ $1 != --worker ]]; then
+  [[ $HOME == /public/home/acgxsgpyqn ]] || { echo "Check HOME=$HOME"; exit 2; }
+  script=$(readlink -f "$0")
+  cd "$(dirname "$script")"
+  test -s "$root/BW31/V31.sha256"
+  test -s "$root/Ag888-BW321-1455648.Dy6ceHew/scf/tmp/AgLi3H3.save/wfc35.dat" || { echo "Missing BW321 SCF"; exit 2; }
+  mkdir -p "$root"
+  sinfo -p "$part" -o '%P %a %c %G'
+  types=$(sinfo -h -p "$part" -o '%G' | tr ',' '\n' | awk -F: 'tolower($1)~/^(gpu|dcu|bw|gpgpu|accelerator)$/ {print ($2~/^[0-9]+(\(|$)/ || NF==2 ? $1 : $1":"$2)}' | sort -u)
+  gres=${1:-$types:1}
+  [[ $gres =~ ^[[:alnum:]_-]+(:[[:alnum:]_.-]+)?:1$ ]] || { echo "Ambiguous GRES. Send sinfo output or specify bash bw37.sh resource:1"; exit 2; }
+  echo "Request $gres; log $root/bw37-<jobid>.log"
+  exec sbatch -J BW37 -p "$part" -N1 -n1 -c2 -t 00:30:00 --gres="$gres" -o "$root/bw37-%j.log" "$script" --worker
+fi
+: "${SLURM_JOB_ID:?Run bash bw37.sh on login node}"
+[[ $SLURM_JOB_PARTITION == "$part" ]] || exit 2
+prev="$root/Ag888-BW321-1455648.Dy6ceHew"
+pkg="$root/BW31"
+base="$root/build31-1455120.HUYAFvpL"
+ref="$pkg/reference"
+run=$(mktemp -d "$root/Ag888-BW37-$SLURM_JOB_ID.XXXXXXXX")
+echo "WORK=$run"
+cd "$run"
+scratch=''
+choose_local(){
+ local dir kind free dev shared
+ shared=$(stat -Lc %d "$run")
+ for dir in "${SLURM_TMPDIR:-}" "${TMPDIR:-}" /tmp /dev/shm;do
+  [[ $dir == /* && -d $dir && -w $dir && -x $dir ]] || continue
+  dir=$(readlink -f "$dir") || continue
+  kind=$(stat -f -c %T "$dir") || continue
+  dev=$(stat -Lc %d "$dir") || continue
+  free=$(df -Pk "$dir" | awk 'END{print $4}') || continue
+  echo "candidate=$dir fs=$kind free_KiB=$free device=$dev shared=$shared"
+  [[ $dev != "$shared" && $free =~ ^[0-9]+$ ]] || continue
+  (( free >= 4194304 )) || continue
+  case "$kind" in
+    tmpfs)
+      budget=${SLURM_MEM_PER_NODE:-0}
+      if [[ ${SLURM_MEM_PER_CPU:-} =~ ^[1-9][0-9]*$ ]];then budget=$((SLURM_MEM_PER_CPU * SLURM_CPUS_PER_TASK));fi
+      if [[ $budget =~ ^[0-9]+$ ]] && ((budget>0 && budget<6144));then echo "Skipping tmpfs at ${budget} MiB";continue;fi
+      awk '/^MemAvailable:/{ok=($2>=4194304)}END{exit !ok}' /proc/meminfo || continue ;;
+    xfs|ext2/ext3|btrfs) ;;
+    *) continue ;;
+  esac
+  scratch=$(mktemp -d "$dir/qebw37-$SLURM_JOB_ID.XXXXXXXX") || continue
+  echo "LOCAL=$scratch FS=$kind" |tee storage.txt
+  df -PT "$run" "$scratch" |tee -a storage.txt
+  return 0
+ done
+ echo 'No eligible local scratch with 4 GiB free. No PH launched.' >&2;return 5
+}
+clean_local(){
+ if [[ -n $scratch && -d $scratch && ! -L $scratch && -O $scratch && ${scratch##*/} == qebw37-"$SLURM_JOB_ID".???????? ]];then
+   for tag in off on;do
+   if [[ -L $run/"$tag"/tmp && $(readlink "$run/"$tag"/tmp") == "$scratch/$tag" ]];then unlink "$run/"$tag"/tmp";fi
+   done
+   rm -rf --one-file-system -- "$scratch"
+ fi
+}
+finish(){
+ rc=$?
+ trap - EXIT TERM INT HUP
+ set +e
+ clean_local
+ echo "$rc" >exit-code.txt
+ if ((rc));then tail -n 25 build.log */ph.out scf/pw.out 2>/dev/null;fi
+ name=$(basename "$run")
+ (cd "$root" && tar czf "$name.tar.gz" --exclude='*.x' --exclude='*.so' --exclude='*.o' --exclude='*.mod' --exclude='*/pseudo' --exclude='*/tmp/*.save' --exclude='*/tmp/_ph0/*.save' --exclude='*.wfc*' --exclude='*.mix*' --exclude='*.recover*' --exclude='*.bar*' --exclude='*.dwf*' "$name") || { echo "Archive failed, keep $run";exit 8; }
+ echo "RESULT=$root/$name.tar.gz EXIT=$rc"
+ exit "$rc"
+}
+trap finish EXIT
+trap "exit 143" TERM INT HUP
+trap 'echo "FAIL line $LINENO: $BASH_COMMAND"' ERR
+hostname
+choose_local
+module purge
+module load compiler/gcc/12.2.0 compiler/dtk/26.10 mathlib/openblas/0.3.7
+module list
+r=${ROCM_PATH:?}
+export LD_LIBRARY_PATH="$run:$prev:$r/lib:$r/hip/lib:${LD_LIBRARY_PATH:-}"
+export LC_ALL=C OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 QE_DCU_TEST=0 QE_V6_CHECK=0
+unset V12_GROUP
+rocminfo >roc.txt
+grep -E 'Name:.*gfx936' roc.txt
+(cd "$pkg"; sha256sum --quiet -c V31.sha256)
+(cd "$base";sha256sum -c - <<'BW31_HASH'
+61ef1e5e33073760f6d0da1c267c68e170397054751d75a59258474c5a1daab3  bridge.o
+279fb0f6e3b9999634a15ab24c479817a2558dcf3c4ddcb8ab361e55509b2676  libcg27.so
+1dfe3f622aa67e15023a38cbf8d054677fe94ec7b964c4834c5efe6804dda5e6  libcg30.so
+1595aca80dc169410323d259ff5220e8c6a7fe36b1c3d642e2fac45e7602a3b3  build/bin/pw.x
+80a9c9c6772993fa0effc05e9718c995eec64db1c1ae160c919cb0e1b71a344f  build/bin/ph.x
+b09e298ac3c834daba0108f5ec5ed17ff7564cd1f99ffd507606b6043b6c8372  build/PHonon/CMakeFiles/qe_phonon_ph_exe.dir/link.txt
+BW31_HASH
+)
+(cd "$base/build/PHonon";sha256sum --quiet -c - <<'STATIC33'
+007cb3db5501ef0158bcba6d13c02af9ad02e1481cfb9f80aa34f2b46a8e8649  ../lib/libmbd.a
+2611e4f92f7e46b8a3a450cfc9765ac3a201e2dc5568733761d72a7b98dcbd78  ../lib/libqe_device_lapack.a
+664c9832390b589fecae95f907e08c99d923e6af85ff1f631eb472eabccb659d  ../lib/libqe_devxlib.a
+7e5d846fffd107f1d16f183cb41fb9d5a180da04128a246d4d8b146f4b9b2f2d  ../lib/libqe_dftd3.a
+b10cd723f183cacd2ce137a4592df3b01f41e84a4e13f8c44cd4426f8a9f021a  ../lib/libqe_fftx.a
+616e12088e8c184eeff5e43a3bf9a66864a4e9d80f6372844c2af541d0c860f2  ../lib/libqe_fftx_c.a
+e581d7c5c9743f4bb140861bef3689f9c1d1949457ab7c07b28ae1123ac3337d  ../lib/libqe_kssolver_cg.a
+96c7267fb84b5fceb24b5cbe06e3a8858114bec656c3500c3bd1fdf9f4e24778  ../lib/libqe_kssolver_davidson.a
+bc06650f7e69982c1d01db74128ebceddc87d5d472021ff3f86f9503c5784787  ../lib/libqe_kssolver_dense.a
+058a30e3e47888c3ed7b34eb82e621e36a5fe7e545d495669cbb22c7e44a060f  ../lib/libqe_kssolver_direct.a
+d30830b59a61649ca0b0f2923478e6cdb47b5c8c3a588751ae5734fd49e23d49  ../lib/libqe_kssolver_paro.a
+ee79532b1957469166cfe115728bc2c9e4bc2353f408bc6e59167c1d0407f940  ../lib/libqe_kssolver_rmmdiis.a
+782e3930c680c89d213b3874d5979e4891c3669b875c339289113dcaad5532fe  ../lib/libqe_lax.a
+250b33a1a670a6c4a76c22923c198fbb030227c18ea5fea867cbd1723bb0f6d0  ../lib/libqe_libbeef.a
+b34418ddc0cd6103f94a2d5819ebc38bf2b17695621a9bfdc1caa8dc8990ac9e  ../lib/libqe_lr_modules.a
+28bf6cdfc7deba353a41f32cda1c87ff216195ce968db6755091d23d85093b45  ../lib/libqe_modules.a
+c86c2af969b75cef0d83459322cba7be18e16f636a2632229dfe025025388a81  ../lib/libqe_modules_c.a
+402d4942ad19388071b4759f0a090ee8014b1ed593171ef4ee0ab560a2a2f1ba  ../lib/libqe_phonon_ph.a
+5f450cecbf89aed8abdebe91cc7e9592cfb254fb428292cc1148299b5b2ec750  ../lib/libqe_pw.a
+d2296507bd86fea2b077542420e82d0e38e7b0f18cd11d2fdda66bda24ccee06  ../lib/libqe_upflib.a
+15cdc487c9f0ef1e390ff5bac4d4826b76efec2a5eb6dce51bbe9aaf21f1f4dd  ../lib/libqe_utilx.a
+003d47d387222975c935767db4086107bf58f2c6eb22c6b4b0bc3cee4ca36e6f  ../lib/libqe_utilx_c.a
+d05acbffd9c137df7f89aa402fc6a5bcb4499e8254960cc0a5418ed8a79e394f  ../lib/libqe_xclib.a
+0049b427f8a3aef157d23d3d1cdcdd6dedce7dceda02fbd384979d2d605ce562  ../lib/libqe_xml.a
+aa20a5ba612fd971ae81db18b7da734ee5d4541f58af9568df8be95504cd72d5  CMakeFiles/qe_phonon_ph_exe.dir/PH/phonon.f90.o
+STATIC33
+)
+(cd "$prev";sha256sum --quiet -c - <<'PIN33'
+dcd43654e412e34f1956c58c89e539f97a29515cb620ac4720416be186d14a24  scf.sha256
+a10b3216f906b210465badafcd2f0857d83d4aea9342f5350b38447ea9886a83  pw.in
+857647e1d6766fc119b2867ff62e7e459a36a5fb0648350f53a420f49bb30fd7  ph.in
+853818031aa97cae60c0fd70040e92dd9ec9a105f4a43e38709faecc87d54771  v30.link
+52ca68665c97f4244f8747209469c6bf061c5d2f10bbbabb4a152267d81a3326  compare16.sh
+1dfe3f622aa67e15023a38cbf8d054677fe94ec7b964c4834c5efe6804dda5e6  libcg30.so
+c91deb3e236daeb93eeef77505f7562761b07d5e3547b0a5ecdeeb50a68ebe1f  libfft9.so
+0e5f4bde8b1371543fd320770ffede75ec6f82638aaf1b464c7b42366150f15c  libsym6.so
+68838321f3b7bbb4a65102903778823221836e65483081b0433e4b40fee04921  libproj16.so
+b2f6fd64bee567952b690e579c17988e1b227c0e99d6b0ea1f555d11054ce527  wrap6.o
+2453ded5d84c20f8a044421fc3836426d45ae49a0fdcc1f9b0a859936bb9e34c  wrap9.o
+2608ac6f6e2b9e4cbfa3d7f3902bab0bc5bb91c51164f91ed7a7e69879988572  wrap16.o
+262dac1b23750f150a1a1bca0256e52f80bb2cd00da371a8a3a35897cef3a1af  wrap18.o
+0a51ce7013a98d03bec61ebdb61423b757cc246c91966156957f6c2bcf4dcbbe  wrap21.o
+bdd6023edc4f1bc09037fb87a547073e7cdd3fe615d0ee9067daaa39052a5aaf  bare17.o
+729a98d819127b31a5c72320174ad5d59dc7783fe3c8428216063e7ec8ce08b0  nl17.o
+1b6b978e6db03276b66a98e763654bc5e3c0c6f52012c787dff1492c71273987  ops11.mod
+PIN33
+)
+cp "$prev"/{pw.in,ph.in,scf.sha256} .
+cp -a "$pkg/Ag888/pseudo" .
+sha256sum -c "$pkg/Ag888/CASE.sha256"
+sed 's|v27/|off/|g;s|v30/|on/|g' "$prev/compare16.sh" >compare37.sh
+cp "$0" job.sh
+cat >cache33.c <<'C33'
+// GNU Fortran, serial, fixed cell/atoms, one q=Gamma per process.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <stdint.h>
+extern int __wvfct_MOD_npwx, __uspp_MOD_nkb;
+extern void __real___uspp_init_MOD_init_us_2(int*,int*,double*,void*,int*);
+typedef struct {int n,ld,b,flag,checked; double q[3]; int *ig; void *v;} Slot;
+static Slot table[64];
+static int count,enabled,calls,hits,checks,misses;
+static size_t used;
+static double elapsed;
+static double now(void){
+ struct timespec t;
+ if(clock_gettime(CLOCK_MONOTONIC,&t)) abort();
+ return t.tv_sec+1e-9*t.tv_nsec;
+}
+static void report(void){
+ fprintf(stderr,"V33_CACHE enabled=%d calls=%d hits=%d misses=%d checks=%d slots=%d bytes=%zu seconds=%.8f\n",
+ enabled,calls,hits,misses,checks,count,used,elapsed);
+}
+void __wrap___uspp_init_MOD_init_us_2(int *np,int *ig,double *q,void *out,int *gpu){
+ if(!calls){
+  const char *s=getenv("BW33_CACHE");
+  if(!s || (strcmp(s,"0") && strcmp(s,"1")))exit(81);
+  enabled=(*s=='1');
+  if(atexit(report))exit(81);
+ }
+ ++calls;
+ double t=now();
+ int n=*np,ld=__wvfct_MOD_npwx,b=__uspp_MOD_nkb;
+ if(n<=0||n>ld||ld>16384||b<1||b>128){
+  fprintf(stderr,"Unexpected init_us_2 inputs n=%d ld=%d nkb=%d\n",n,ld,b);exit(82);
+ }
+ size_t bytes=(size_t)ld*b*16,indices=(size_t)n*sizeof(int);
+ for(int j=0;j<count;j++){
+  Slot *s=&table[j];
+  if(s->flag!=(gpu?*gpu:-1)||s->n!=n||s->ld!=ld||s->b!=b||memcmp(s->q,q,sizeof(s->q))||memcmp(s->ig,ig,indices))continue;
+  if(s->checked++%64==0){
+   __real___uspp_init_MOD_init_us_2(np,ig,q,out,gpu);
+   if(memcmp(out,s->v,bytes)){fprintf(stderr,"V33_MISMATCH call=%d slot=%d\n",calls,j);exit(83);}
+   ++checks;
+  }else{
+   memcpy(out,s->v,bytes); ++hits;
+  }
+  elapsed+=now()-t;return;
+ }
+ ++misses;
+ __real___uspp_init_MOD_init_us_2(np,ig,q,out,gpu);
+ if(enabled && count<64 && used+bytes+indices<=512u*1024*1024){
+  Slot *s=&table[count++];
+  s->flag=gpu?*gpu:-1;s->n=n;s->ld=ld;s->b=b;
+  s->v=malloc(bytes);s->ig=malloc(indices);
+  if(!s->v||!s->ig)exit(84);
+  memcpy(s->v,out,bytes);memcpy(s->ig,ig,indices);memcpy(s->q,q,sizeof(s->q));
+  used+=bytes+indices;
+ }
+ elapsed+=now()-t;
+}
+C33
+cat >io36.c <<'IO36'
+#include <stdio.h>
+#include <time.h>
+#include <stdlib.h>
+#include <sys/resource.h>
+// GNU Fortran serial QE. Nested buffer and davcio timers are not additive.
+typedef struct {long long calls, bytes; double sec;} Stat;
+static Stat rows[4][257];
+static const char *labels[]={"get","save","read","write"};
+static double stamp(void){
+ struct timespec t;
+ if(clock_gettime(CLOCK_MONOTONIC,&t)) abort();
+ return t.tv_sec+1e-9*t.tv_nsec;
+}
+static void report36(void){
+ struct rusage r;
+ if(getrusage(RUSAGE_SELF,&r))abort();
+ fprintf(stderr,"BW37_RSS_KiB %ld\n",r.ru_maxrss);
+ for(int op=0;op<4;op++)for(int u=0;u<=256;u++){
+  Stat *s=&rows[op][u];
+  if(s->calls)fprintf(stderr,"BW37_IO %s %d %lld %lld %.9f\n",labels[op],u,s->calls,s->bytes,s->sec);
+ }
+}
+static void record36(int op,int u,int n,double t){
+ static int ready;
+ if(!ready){if(atexit(report36))abort();ready=1;}
+ Stat *s=&rows[op][u>=0&&u<256?u:256];
+ s->sec+=stamp()-t;s->calls++;s->bytes+=(long long)n*(op<2?16:8);
+}
+#define PARAMS void *v,int *n,int *u,int *i
+extern void __real___buffers_MOD_get_buffer(PARAMS);
+extern void __real___buffers_MOD_save_buffer(PARAMS);
+extern void __real_davcio_(PARAMS,int *io);
+void __wrap___buffers_MOD_get_buffer(PARAMS){
+ double t=stamp();__real___buffers_MOD_get_buffer(v,n,u,i);record36(0,*u,*n,t);
+}
+void __wrap___buffers_MOD_save_buffer(PARAMS){
+ double t=stamp();__real___buffers_MOD_save_buffer(v,n,u,i);record36(1,*u,*n,t);
+}
+void __wrap_davcio_(PARAMS,int *io){
+ double t=stamp();__real_davcio_(v,n,u,i,io);record36(*io<0?2:3,*u,*n,t);
+}
+IO36
+gcc -O3 -std=gnu11 -Wall -Wextra -Werror -c io36.c -o io36.o
+gcc -O3 -std=gnu11 -Wall -Wextra -Werror -c cache33.c -o cache33.o
+cat >loc35.f90 <<'F35'
+! BW35: fixed Ag888, one process, Gamma, norm conserving.
+subroutine loc35(ld,n,m,x,v,y)
+ use ops11, only: product11,dffts,ngk
+ use wvfct, only: current_k
+ use ieee_arithmetic
+ implicit none
+ integer ld,n,m
+ complex(8) x(ld,m),y(ld,m)
+ real(8) v(dffts%nnr)
+ complex(8),allocatable :: ref(:,:),z(:,:),vc(:)
+ integer,save :: calls=0,seen(35)=0
+ character(8),save :: mode
+ integer k
+ real(8) err,scale
+ logical audit
+ if(calls==0) call get_environment_variable('BW35_LOC',mode)
+ calls=calls+1
+ if(mode=='off')then
+   call orig35(ld,n,m,x,v,y)
+   write(0,'(a,i0)') 'BW35_CPU ',calls
+   return
+ endif
+ if(mode/='on') error stop 'BW35 missing mode'
+ k=current_k
+ if(k<1.or.k>35)error stop 'BW35 k'
+ if(n/=ngk(k).or.m<1.or.m>32.or.ld<n)error stop 'BW35 dimensions'
+ audit=(mod(seen(k),16)==0)
+ seen(k)=seen(k)+1
+ if(audit)then
+   allocate(ref(ld,m))
+   ref=y
+   call orig35(ld,n,m,x,v,ref)
+ endif
+ call start_clock('vloc_psi')
+ allocate(z(ld,m),vc(dffts%nnr))
+ vc=v
+ call product11(k,k,ld,m,x,vc,z)
+ y(1:n,:)=y(1:n,:)+z(1:n,:)
+ call stop_clock('vloc_psi')
+ if(.not.all(ieee_is_finite(abs(y(:n,:)))))error stop 'BW35 nonfinite output'
+ if(audit)then
+   if(.not.all(ieee_is_finite(abs(ref(:n,:)))))error stop 'BW35 bad reference'
+   err=maxval(abs(y(:n,:)-ref(:n,:)))
+   scale=max(1d0,maxval(abs(ref(:n,:))))
+   write(0,'(a,i0,1x,es22.12)') 'BW35_CHECK ',k,err/scale
+   if(err>1d-10*scale)error stop 'BW35 local potential mismatch'
+ endif
+ write(0,'(a,i0,1x,i0)') 'BW35_GPU ',calls,k
+end subroutine
+F35
+cat >dv37.cpp <<'DV37CPP'
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cmath>
+#include <chrono>
+#include <cstdint>
+
+#ifdef MOCK
+#include <vector>
+#define DEV_ALLOC_OK 1
+#else
+#include <hip/hip_runtime.h>
+#if __has_include(<hipfft/hipfft.h>)
+#include <hipfft/hipfft.h>
+#else
+#include <hipfft.h>
+#endif
+#define OK(expr) do{int bw37_rc=int(expr);if(bw37_rc){fprintf(stderr,"BW37_FATAL %s rc=%d\n",#expr,bw37_rc);std::exit(73);}}while(0)
+#endif
+
+#ifdef MOCK
+struct Z { double x,y; };
+#else
+using Z=hipfftDoubleComplex;
+#endif
+static_assert(sizeof(Z)==16,"BW37 requires 16-byte complex values");
+
+template<class T> static void reserve_dev(T*&p,size_t&cap,size_t need){
+ if(need<=cap)return;
+#ifdef MOCK
+ T*q=static_cast<T*>(std::realloc(p,need*sizeof(T)));
+ if(!q){fprintf(stderr,"BW37_OOM bytes=%zu\n",need*sizeof(T));std::exit(73);}
+ p=q;
+#else
+ if(p)OK(hipFree(p));
+ OK(hipMalloc(reinterpret_cast<void**>(&p),need*sizeof(T)));
+#endif
+ cap=need;
+}
+template<class T> static void put_dev(T*dst,const T*src,size_t count){
+ if(!count)return;
+#ifdef MOCK
+ std::memcpy(dst,src,count*sizeof(T));
+#else
+ OK(hipMemcpy(dst,src,count*sizeof(T),hipMemcpyHostToDevice));
+#endif
+}
+static void get_dev(void*dst,const void*src,size_t bytes){
+ if(!bytes)return;
+#ifdef MOCK
+ std::memcpy(dst,src,bytes);
+#else
+ OK(hipMemcpy(dst,src,bytes,hipMemcpyDeviceToHost));
+#endif
+}
+static void copy_dev(void*dst,const void*src,size_t bytes){
+ if(!bytes)return;
+#ifdef MOCK
+ std::memcpy(dst,src,bytes);
+#else
+ OK(hipMemcpy(dst,src,bytes,hipMemcpyDeviceToDevice));
+#endif
+}
+static void zero_dev(void*dst,size_t bytes){
+ if(!bytes)return;
+#ifdef MOCK
+ std::memset(dst,0,bytes);
+#else
+ OK(hipMemset(dst,0,bytes));
+#endif
+}
+
+#ifdef MOCK
+#define GLOBAL
+#define DEVICE_FN static
+#else
+#define GLOBAL __global__
+#define DEVICE_FN
+#endif
+
+// Prepare tot = drho + core, the local XC term, and the first FFT input.
+GLOBAL DEVICE_FN void prep37(int p,int nnr,int have_core,const Z*a,const Z*core,
+                              const double*dmu,Z*tot,Z*aux,Z*w){
+#ifdef MOCK
+ for(int ip=0;ip<p;ip++)for(int ir=0;ir<nnr;ir++){
+#else
+ int ip=blockIdx.y,ir=blockIdx.x*blockDim.x+threadIdx.x;
+ if(ip>=p||ir>=nnr)return;
+ {
+#endif
+  int o=ip*nnr+ir;
+  double re=a[o].x,im=a[o].y;
+  if(have_core){re+=core[o].x;im+=core[o].y;}
+  tot[o]=Z{re,im};w[o]=Z{re,im};
+  double mu=dmu[ir];
+  aux[o]=Z{mu*re,mu*im};
+ }
+}
+
+// Multiply the reciprocal density by i q and the 1/N scaling used by QE.
+GLOBAL DEVICE_FN void gradg37(int p,int nnr,int ngm,const int*nlp,
+                               const double*qg,double factor,
+                               const Z*totg,Z*gq){
+#ifdef MOCK
+ for(int ip=0;ip<p;ip++)for(int ig=0;ig<ngm;ig++){
+#else
+ int ip=blockIdx.y,ig=blockIdx.x*blockDim.x+threadIdx.x;
+ if(ip>=p||ig>=ngm)return;
+ {
+#endif
+  int idx=nlp[ig]-1;
+  Z z=totg[ip*nnr+idx];
+  for(int c=0;c<3;c++){
+   double q=qg[ig*3+c]*factor;
+   gq[(ip*3+c)*nnr+idx]=Z{-q*z.y,q*z.x};
+  }
+ }
+}
+
+// Local GGA linear response. grho is packed as [ir*3 + component].
+GLOBAL DEVICE_FN void localgga37(int p,int nnr,const double*rho1,
+                                  const double*grho,const double*vrr,
+                                  const double*vsr,const double*vss,
+                                  const double*vs,const Z*tot,Z*aux,Z*gq){
+#ifdef MOCK
+ for(int ip=0;ip<p;ip++)for(int ir=0;ir<nnr;ir++){
+#else
+ int ip=blockIdx.y,ir=blockIdx.x*blockDim.x+threadIdx.x;
+ if(ip>=p||ir>=nnr)return;
+ {
+#endif
+  const double epsr=1.0e-6,epsg=1.0e-10;
+  double g0=grho[3*ir],g1=grho[3*ir+1],g2=grho[3*ir+2];
+  double grho2=g0*g0+g1*g1+g2*g2;
+  int o=ip*nnr+ir;
+  Z a=aux[o];
+  Z d0=gq[(ip*3)*nnr+ir],d1=gq[(ip*3+1)*nnr+ir],d2=gq[(ip*3+2)*nnr+ir];
+  if((rho1[ir]>epsr || rho1[ir]<-epsr) && grho2>epsg){
+   double s1x=g0*d0.x+g1*d1.x+g2*d2.x;
+   double s1y=g0*d0.y+g1*d1.y+g2*d2.y;
+   Z t=tot[o];
+   aux[o]=Z{a.x+vrr[ir]*t.x+vsr[ir]*s1x,
+             a.y+vrr[ir]*t.y+vsr[ir]*s1y};
+   double tx=vsr[ir]*t.x+vss[ir]*s1x;
+   double ty=vsr[ir]*t.y+vss[ir]*s1y;
+   gq[(ip*3)*nnr+ir]=Z{tx*g0+vs[ir]*d0.x,ty*g0+vs[ir]*d0.y};
+   gq[(ip*3+1)*nnr+ir]=Z{tx*g1+vs[ir]*d1.x,ty*g1+vs[ir]*d1.y};
+   gq[(ip*3+2)*nnr+ir]=Z{tx*g2+vs[ir]*d2.x,ty*g2+vs[ir]*d2.y};
+  }else{
+   aux[o]=a;
+   gq[(ip*3)*nnr+ir]=Z{0.,0.};
+   gq[(ip*3+1)*nnr+ir]=Z{0.,0.};
+   gq[(ip*3+2)*nnr+ir]=Z{0.,0.};
+  }
+ }
+}
+
+// Reciprocal divergence of the GGA gradient vector.
+GLOBAL DEVICE_FN void divg37(int p,int nnr,int ngm,const int*nlp,
+                              const double*qg,double factor,
+                              const Z*gqg,Z*w){
+#ifdef MOCK
+ for(int ip=0;ip<p;ip++)for(int ig=0;ig<ngm;ig++){
+#else
+ int ip=blockIdx.y,ig=blockIdx.x*blockDim.x+threadIdx.x;
+ if(ip>=p||ig>=ngm)return;
+ {
+#endif
+  int idx=nlp[ig]-1;
+  double re=0.,im=0.;
+  for(int c=0;c<3;c++){
+   double q=qg[ig*3+c];
+   Z z=gqg[(ip*3+c)*nnr+idx];
+   re+=q*z.x;im+=q*z.y;
+  }
+  w[ip*nnr+idx]=Z{-factor*im,factor*re};
+ }
+}
+
+GLOBAL DEVICE_FN void sub37(int count,const Z*w,Z*aux){
+#ifdef MOCK
+ for(int i=0;i<count;i++){
+#else
+ int i=blockIdx.x*blockDim.x+threadIdx.x;
+ if(i>=count)return;
+ {
+#endif
+  aux[i].x-=w[i].x;aux[i].y-=w[i].y;
+ }
+}
+
+// Convert both real-space fields to reciprocal values with 1/N scaling and
+// add the Hartree kernel to the XC field before the final inverse transform.
+GLOBAL DEVICE_FN void hartreeg37(int p,int nnr,int ngm,const int*nlp,
+                                  const double*hfac,double scal,
+                                  const Z*drhog,Z*aux,Z*auxg){
+#ifdef MOCK
+ for(int ip=0;ip<p;ip++)for(int ig=0;ig<ngm;ig++){
+#else
+ int ip=blockIdx.y,ig=blockIdx.x*blockDim.x+threadIdx.x;
+ if(ip>=p||ig>=ngm)return;
+ {
+#endif
+  int idx=nlp[ig]-1;
+  double f=hfac[ig]*scal;
+  int o=ip*nnr+idx;
+  auxg[o].x+=f*drhog[o].x;
+  auxg[o].y+=f*drhog[o].y;
+ }
+}
+
+GLOBAL DEVICE_FN void scale37(int count,double f,Z*aux){
+#ifdef MOCK
+ for(int i=0;i<count;i++){
+#else
+ int i=blockIdx.x*blockDim.x+threadIdx.x;
+ if(i>=count)return;
+ {
+#endif
+  aux[i].x*=f;aux[i].y*=f;
+ }
+}
+
+#ifdef MOCK
+static void mock_fft3(Z*data,int batch,int n,int sign){
+ const double pi=3.141592653589793238462643383279502884;
+ const int nnr=n*n*n;
+ std::vector<Z> src(nnr);
+ for(int b=0;b<batch;b++){
+  std::memcpy(src.data(),data+b*nnr,nnr*sizeof(Z));
+  for(int kz=0;kz<n;kz++)for(int ky=0;ky<n;ky++)for(int kx=0;kx<n;kx++){
+   double re=0.,im=0.;
+   for(int z=0;z<n;z++)for(int y=0;y<n;y++)for(int x=0;x<n;x++){
+    double ang=sign*2.0*pi*(double(kx*x+ky*y+kz*z)/n);
+    double c=std::cos(ang),s=std::sin(ang);
+    const Z v=src[x+n*(y+n*z)];
+    re+=v.x*c-v.y*s;im+=v.x*s+v.y*c;
+   }
+   data[b*nnr+kx+n*(ky+n*kz)]=Z{re,im};
+  }
+ }
+}
+#endif
+
+struct Stats37{
+ long long calls=0,ffts=0;
+ double seconds=0.0;
+};
+static Stats37 stats37;
+static void report37(){
+ fprintf(stderr,"BW37_DV calls=%lld ffts=%lld seconds=%.6f\n",
+         stats37.calls,stats37.ffts,stats37.seconds);
+}
+
+struct Work37{
+ int nr=0,nnr=0,ngm=0,p=0;
+ Z *a=nullptr,*core=nullptr,*tot=nullptr,*aux=nullptr,*w=nullptr,*gq=nullptr;
+ double *dmu=nullptr,*grho=nullptr,*vrr=nullptr,*vsr=nullptr,*vss=nullptr,
+        *vs=nullptr,*rho1=nullptr,*qg=nullptr,*hfac=nullptr;
+ int *nlp=nullptr;
+#ifndef MOCK
+ hipfftHandle plan1=nullptr,plan2=nullptr;
+#endif
+};
+static Work37 work37;
+
+static void free_work37(){
+#ifndef MOCK
+ if(work37.plan1)OK(hipfftDestroy(work37.plan1));
+ if(work37.plan2)OK(hipfftDestroy(work37.plan2));
+ if(work37.a)OK(hipFree(work37.a));
+ if(work37.core)OK(hipFree(work37.core));
+ if(work37.tot)OK(hipFree(work37.tot));
+ if(work37.aux)OK(hipFree(work37.aux));
+ if(work37.w)OK(hipFree(work37.w));
+ if(work37.gq)OK(hipFree(work37.gq));
+ if(work37.dmu)OK(hipFree(work37.dmu));
+ if(work37.grho)OK(hipFree(work37.grho));
+ if(work37.vrr)OK(hipFree(work37.vrr));
+ if(work37.vsr)OK(hipFree(work37.vsr));
+ if(work37.vss)OK(hipFree(work37.vss));
+ if(work37.vs)OK(hipFree(work37.vs));
+ if(work37.rho1)OK(hipFree(work37.rho1));
+ if(work37.qg)OK(hipFree(work37.qg));
+ if(work37.hfac)OK(hipFree(work37.hfac));
+ if(work37.nlp)OK(hipFree(work37.nlp));
+#endif
+ work37=Work37{};
+}
+
+extern "C" int dv37_run(int p,int nr,int ngm,int have_core,double tpiba,
+                        const Z*drho,Z*dv,const Z*drhoc,
+                        const double*dmu,const double*grho,
+                        const double*vrr,const double*vsr,
+                        const double*vss,const double*vs,
+                        const double*rho1,const double*qg,
+                        const double*hfac,const int*nlp){
+ using Clock=std::chrono::steady_clock;
+ auto start=Clock::now();
+#ifdef MOCK
+ if(p<1||p>16||nr<2||nr>8||ngm<1||ngm>nr*nr*nr||have_core<0||have_core>1)
+#else
+ if(p<1||p>16||nr!=48||ngm<1||ngm>nr*nr*nr||have_core<0||have_core>1)
+#endif
+  return 81;
+ if(!std::isfinite(tpiba)||!(tpiba>0.0))return 82;
+ const int nnr=nr*nr*nr;
+ if(!stats37.calls)std::atexit(report37);
+ if(work37.nr && (work37.nr!=nr||work37.ngm!=ngm||work37.p!=p)){
+  free_work37();
+ }
+ if(!work37.nr){
+  size_t cap=0,field=(size_t)p*nnr;
+  work37.nr=nr;work37.nnr=nnr;work37.ngm=ngm;work37.p=p;
+  reserve_dev(work37.dmu,cap,(size_t)nnr);cap=0;
+  reserve_dev(work37.grho,cap,(size_t)3*nnr);cap=0;
+  reserve_dev(work37.vrr,cap,(size_t)nnr);cap=0;
+  reserve_dev(work37.vsr,cap,(size_t)nnr);cap=0;
+  reserve_dev(work37.vss,cap,(size_t)nnr);cap=0;
+  reserve_dev(work37.vs,cap,(size_t)nnr);cap=0;
+  reserve_dev(work37.rho1,cap,(size_t)nnr);cap=0;
+  reserve_dev(work37.qg,cap,(size_t)3*ngm);cap=0;
+  reserve_dev(work37.hfac,cap,(size_t)ngm);cap=0;
+  reserve_dev(work37.nlp,cap,(size_t)ngm);cap=0;
+  reserve_dev(work37.a,cap,field);cap=0;
+  reserve_dev(work37.core,cap,field);cap=0;
+  reserve_dev(work37.tot,cap,field);cap=0;
+  reserve_dev(work37.aux,cap,field);cap=0;
+  reserve_dev(work37.w,cap,field);cap=0;
+  reserve_dev(work37.gq,cap,(size_t)3*field);
+#ifndef MOCK
+  int dim[3]={nr,nr,nr};
+  OK(hipfftPlanMany(&work37.plan1,3,dim,dim,1,nnr,dim,1,nnr,HIPFFT_Z2Z,p));
+  OK(hipfftPlanMany(&work37.plan2,3,dim,dim,1,nnr,dim,1,nnr,HIPFFT_Z2Z,3*p));
+#endif
+ }
+ size_t field=(size_t)p*nnr;
+ put_dev(work37.a,drho,field);
+ if(have_core)put_dev(work37.core,drhoc,field);
+ put_dev(work37.dmu,dmu,(size_t)nnr);
+ put_dev(work37.grho,grho,(size_t)3*nnr);
+ put_dev(work37.vrr,vrr,(size_t)nnr);
+ put_dev(work37.vsr,vsr,(size_t)nnr);
+ put_dev(work37.vss,vss,(size_t)nnr);
+ put_dev(work37.vs,vs,(size_t)nnr);
+ put_dev(work37.rho1,rho1,(size_t)nnr);
+ put_dev(work37.qg,qg,(size_t)3*ngm);
+ put_dev(work37.hfac,hfac,(size_t)ngm);
+ put_dev(work37.nlp,nlp,(size_t)ngm);
+
+#ifdef MOCK
+ prep37(p,nnr,have_core,work37.a,work37.core,work37.dmu,
+        work37.tot,work37.aux,work37.w);
+#else
+ prep37<<<dim3((nnr+255)/256,p),256>>>(p,nnr,have_core,work37.a,work37.core,
+        work37.dmu,work37.tot,work37.aux,work37.w);
+ OK(hipGetLastError());
+#endif
+#ifdef MOCK
+ mock_fft3(work37.w,p,nr,-1);
+#else
+ OK(hipfftExecZ2Z(work37.plan1,work37.w,work37.w,HIPFFT_FORWARD));
+#endif
+ stats37.ffts++;
+ zero_dev(work37.gq,(size_t)3*field*sizeof(Z));
+ const double scal=1.0/(double)nnr;
+ const double grad=tpiba*scal;
+#ifdef MOCK
+ gradg37(p,nnr,ngm,nlp,qg,grad,work37.w,work37.gq);
+ mock_fft3(work37.gq,3*p,nr,+1);
+#else
+ gradg37<<<dim3((ngm+255)/256,p),256>>>(p,nnr,ngm,work37.nlp,work37.qg,
+         grad,work37.w,work37.gq);
+ OK(hipGetLastError());
+ OK(hipfftExecZ2Z(work37.plan2,work37.gq,work37.gq,HIPFFT_BACKWARD));
+#endif
+ stats37.ffts++;
+#ifdef MOCK
+ localgga37(p,nnr,rho1,grho,vrr,vsr,vss,vs,work37.tot,work37.aux,work37.gq);
+ mock_fft3(work37.gq,3*p,nr,-1);
+#else
+ localgga37<<<dim3((nnr+255)/256,p),256>>>(p,nnr,work37.rho1,work37.grho,
+         work37.vrr,work37.vsr,work37.vss,work37.vs,work37.tot,work37.aux,work37.gq);
+ OK(hipGetLastError());
+ OK(hipfftExecZ2Z(work37.plan2,work37.gq,work37.gq,HIPFFT_FORWARD));
+#endif
+ stats37.ffts++;
+ zero_dev(work37.w,field*sizeof(Z));
+#ifdef MOCK
+ divg37(p,nnr,ngm,nlp,qg,grad,work37.gq,work37.w);
+ mock_fft3(work37.w,p,nr,+1);
+#else
+ divg37<<<dim3((ngm+255)/256,p),256>>>(p,nnr,ngm,work37.nlp,work37.qg,
+         grad,work37.gq,work37.w);
+ OK(hipGetLastError());
+ OK(hipfftExecZ2Z(work37.plan1,work37.w,work37.w,HIPFFT_BACKWARD));
+#endif
+ stats37.ffts++;
+#ifdef MOCK
+ sub37((int)field,work37.w,work37.aux);
+#else
+ sub37<<<((int)field+255)/256,256>>>((int)field,work37.w,work37.aux);
+ OK(hipGetLastError());
+#endif
+ copy_dev(work37.w,work37.a,field*sizeof(Z));
+#ifdef MOCK
+ mock_fft3(work37.w,p,nr,-1);
+ mock_fft3(work37.aux,p,nr,-1);
+#else
+ OK(hipfftExecZ2Z(work37.plan1,work37.w,work37.w,HIPFFT_FORWARD));
+ OK(hipfftExecZ2Z(work37.plan1,work37.aux,work37.aux,HIPFFT_FORWARD));
+#endif
+ stats37.ffts+=2;
+#ifdef MOCK
+ scale37((int)field,scal,work37.aux);
+ hartreeg37(p,nnr,ngm,nlp,hfac,scal,work37.w,work37.aux,work37.aux);
+ mock_fft3(work37.aux,p,nr,+1);
+#else
+ scale37<<<((int)field+255)/256,256>>>((int)field,scal,work37.aux);
+ OK(hipGetLastError());
+ hartreeg37<<<dim3((ngm+255)/256,p),256>>>(p,nnr,ngm,work37.nlp,work37.hfac,
+         scal,work37.w,work37.aux,work37.aux);
+ OK(hipGetLastError());
+ OK(hipfftExecZ2Z(work37.plan1,work37.aux,work37.aux,HIPFFT_BACKWARD));
+#endif
+ stats37.ffts++;
+ get_dev(dv,work37.aux,field*sizeof(Z));
+ stats37.calls++;
+ stats37.seconds+=std::chrono::duration<double>(Clock::now()-start).count();
+ return 0;
+}
+DV37CPP
+cat >dv37.f90 <<'DV37F90'
+! BW37: DCU implementation of the dense-grid response potential used by
+! single-spin GGA phonon calculations. Unsupported layouts return done=false
+! and leave QE's existing CPU path in control.
+subroutine dv37(npert,drho,dv,done,drhoc,xc_only)
+  use kinds,            only : DP
+  use iso_c_binding,    only : c_int,c_double,c_double_complex
+  use ieee_arithmetic,  only : ieee_is_finite
+  use fft_base,         only : dfftp
+  use constants,        only : e2,fpi
+  use cell_base,        only : tpiba,tpiba2
+  use gvect,            only : ngm,g
+  use noncollin_module, only : nspin_lsda,nspin_mag,noncolin
+  use funct,            only : dft_is_nonlocc
+  use xc_lib,           only : xclib_dft_is
+  use control_flags,    only : gamma_only
+  use martyna_tuckerman,only : do_comp_mt
+  use Coul_cut_2D,      only : do_cutoff_2D
+  use control_lr,       only : lrpa,lnolr
+  use qpoint,           only : xq
+  use scf,              only : rho,rho_core
+  use uspp,             only : nlcc_any
+  use gc_lr,            only : grho,dvxc_rr,dvxc_sr,dvxc_ss,dvxc_s
+  use eqv,              only : dmuxc
+  use dv_of_drho_lr,    only : dv_of_drho
+  implicit none
+  integer, intent(in) :: npert
+  complex(DP), intent(in) :: drho(dfftp%nnr,nspin_mag,npert)
+  complex(DP), intent(inout) :: dv(dfftp%nnr,nspin_mag,npert)
+  logical, intent(out) :: done
+  complex(DP), intent(in), optional :: drhoc(dfftp%nnr,npert)
+  logical, intent(in), optional :: xc_only
+
+  interface
+    function dv37_run(p,nr,ng,core_flag,tpiba_c,drho_c,dv_c,core_c, &
+                      dmu_c,grho_c,vrr_c,vsr_c,vss_c,vs_c,rho1_c, &
+                      qg_c,hfac_c,nlp_c) result(rc) bind(C,name='dv37_run')
+      import :: c_int,c_double,c_double_complex
+      integer(c_int), value :: p,nr,ng,core_flag
+      real(c_double), value :: tpiba_c
+      complex(c_double_complex), intent(in) :: drho_c(*)
+      complex(c_double_complex), intent(out) :: dv_c(*)
+      complex(c_double_complex), intent(in) :: core_c(*)
+      real(c_double), intent(in) :: dmu_c(*),grho_c(*),vrr_c(*),vsr_c(*)
+      real(c_double), intent(in) :: vss_c(*),vs_c(*),rho1_c(*),qg_c(*),hfac_c(*)
+      integer(c_int), intent(in) :: nlp_c(*)
+      integer(c_int) :: rc
+    end function dv37_run
+  end interface
+
+  character(16) :: mode
+  integer :: ig,nnr,rc,calls=0
+  complex(8) :: zero_core(1)
+  complex(8), allocatable :: ref_grid(:,:,:)
+  real(8) :: qg2,g2,scale,errabs,refmax
+  real(8), allocatable :: qg(:,:),hfac(:),rho1(:)
+  integer(c_int), allocatable :: nlp(:)
+  logical :: verify
+
+  done=.false.
+  call get_environment_variable('BW37_DV',mode)
+  if(trim(mode)/='on') return
+  if(present(xc_only)) return
+  if(noncolin) return
+  if(lrpa .or. gamma_only .or. do_comp_mt .or. do_cutoff_2D) return
+  if(dft_is_nonlocc()) return
+  if(nspin_mag/=1 .or. nspin_lsda/=1) return
+  if(.not.xclib_dft_is('gradient')) return
+  if(npert<1 .or. npert>16) return
+  nnr=dfftp%nnr
+  if(nnr/=110592 .or. dfftp%nr1/=48 .or. dfftp%nr2/=48 .or. dfftp%nr3/=48) return
+  if(dfftp%nr1x/=48 .or. dfftp%nr2x/=48 .or. dfftp%nr3x/=48) return
+  if(ngm<1 .or. ngm>nnr) return
+
+  allocate(qg(3,ngm),hfac(ngm),rho1(nnr),nlp(ngm))
+  rho1(:)=rho%of_r(1:nnr,1)
+  if(nlcc_any) rho1(:)=rho1(:)+rho_core(1:nnr)
+  do ig=1,ngm
+    qg(:,ig)=xq(:)+g(:,ig)
+    qg2=qg(1,ig)**2+qg(2,ig)**2+qg(3,ig)**2
+    g2=g(1,ig)**2+g(2,ig)**2+g(3,ig)**2
+    hfac(ig)=0d0
+    if(qg2>1d-8) then
+      hfac(ig)=e2*fpi/(tpiba2*qg2)
+      if(lnolr .and. .not.(g2>1d-8)) hfac(ig)=0d0
+    endif
+  enddo
+  nlp(:)=dfftp%nl(1:ngm)
+
+  call start_clock('dv_of_drho')
+  if(present(drhoc)) then
+    rc=dv37_run(int(npert,c_int),48,int(ngm,c_int),1,tpiba,drho,dv,drhoc, &
+                dmuxc(1,1,1),grho(1,1,1),dvxc_rr(1,1,1),dvxc_sr(1,1,1), &
+                dvxc_ss(1,1,1),dvxc_s(1,1,1),rho1,qg,hfac,nlp)
+  else
+    rc=dv37_run(int(npert,c_int),48,int(ngm,c_int),0,tpiba,drho,dv,zero_core, &
+                dmuxc(1,1,1),grho(1,1,1),dvxc_rr(1,1,1),dvxc_sr(1,1,1), &
+                dvxc_ss(1,1,1),dvxc_s(1,1,1),rho1,qg,hfac,nlp)
+  endif
+  if(rc/=0) then
+    write(0,'(a,i0)') 'BW37_DEVICE_ERROR rc=',rc
+    error stop 'BW37 device call failed'
+  endif
+  done=.true.
+  call stop_clock('dv_of_drho')
+
+  calls=calls+1
+  verify=(calls==1 .or. mod(calls,32)==0)
+  if(verify) then
+    allocate(ref_grid(nnr,1,npert))
+    do ig=1,npert
+      ref_grid(:,1,ig)=drho(:,1,ig)
+      if(present(drhoc)) then
+        call dv_of_drho(ref_grid(:,1,ig),drhoc=drhoc(:,ig))
+      else
+        call dv_of_drho(ref_grid(:,1,ig))
+      endif
+    enddo
+    scale=max(1d0,maxval(abs(ref_grid)))
+    errabs=maxval(abs(dv-ref_grid))
+    refmax=errabs/scale
+    write(0,'(a,2(1x,i0),4(1x,es24.16))') 'BW37_DV_CHECK',calls,npert, &
+          errabs,refmax,maxval(abs(ref_grid)),maxval(abs(dv))
+    if(.not.ieee_is_finite(errabs) .or. .not.ieee_is_finite(refmax) .or. &
+       refmax>1d-9) error stop 'BW37 device/CPU mismatch'
+    deallocate(ref_grid)
+  endif
+end subroutine dv37
+DV37F90
+mods=()
+while read -r d;do mods+=("-I$d");done < <(find "$base/build" -name '*.mod' -printf '%h\n' |sort -u)
+gfortran -O2 -ffree-line-length-none -I"$prev" "${mods[@]}" -c loc35.f90 -o loc35.o
+clang++ -std=c++17 -O2 -fPIC -shared -x hip --offload-arch=gfx936 --hip-link \
+  -I"$r/include" -I"$r/hip/include" -L"$r/lib" -L"$r/hip/lib" \
+  dv37.cpp -lhipfft -o libdv37.so
+gfortran -O2 -ffree-line-length-none -I"$prev" "${mods[@]}" -c dv37.f90 -o dv37.o
+objcopy --redefine-sym dv37_=__wrap___dfpt_dev_grid_MOD_dfpt_dev_dv_of_drho dv37.o wrap37.o
+nm wrap37.o | awk '$3=="__wrap___dfpt_dev_grid_MOD_dfpt_dev_dv_of_drho"{ok=1}END{exit !ok}'
+
+objcopy --redefine-sym __wrap_vloc_psi_k_acc_=unused_loc12_ "$prev/bare17.o" bare35.o
+objcopy --redefine-sym loc35_=__wrap_vloc_psi_k_acc_ --redefine-sym orig35_=__real_vloc_psi_k_acc_ loc35.o wrap35.o
+
+grep -Fq " -o $prev/v30.x " "$prev/v30.link"
+sed "s|$prev/bare17.o |$run/bare35.o $run/wrap35.o -Wl,--wrap=vloc_psi_k_acc_ |;s| -o $prev/v30.x | $run/io36.o $run/cache33.o -Wl,--wrap=__buffers_MOD_get_buffer,--wrap=__buffers_MOD_save_buffer,--wrap=davcio_,--wrap=__uspp_init_MOD_init_us_2 $run/wrap37.o $run/libdv37.so -Wl,--wrap=__dfpt_dev_grid_MOD_dfpt_dev_dv_of_drho -o $run/bw37.x |" "$prev/v30.link" >bw37.link
+grep -Fq " -o $run/bw37.x " bw37.link
+(cd "$base/build/PHonon";cmake -E cmake_link_script "$run/bw37.link") >build.log 2>&1
+nm bw37.x | awk '$3=="__wrap___uspp_init_MOD_init_us_2"{ok=1}END{exit !ok}'
+nm bw37.x | awk '$3=="__wrap_vloc_psi_k_acc_"{ok=1}END{exit !ok}'
+nm bw37.x | awk '$3=="__wrap___dfpt_dev_grid_MOD_dfpt_dev_dv_of_drho"{ok=1}END{exit !ok}'
+ldd bw37.x >bw37.ldd
+if grep 'not found' bw37.ldd;then exit 4;fi
+for lib in cg30 sym6 fft9 proj16;do grep -F "$prev/lib$lib.so" bw37.ldd;done
+grep -F "$run/libdv37.so" bw37.ldd
+echo PASS_BW37_LINK
+timed(){
+ start=$(date +%s%N)
+ timeout -k 10 "$1" "$2" -in "$3.in" >"$3.out" 2>&1 || { tail -40 "$3.out";exit 3; }
+ end=$(date +%s%N)
+ awk -v x="$start" -v y="$end" 'BEGIN{printf "%.4f\n",(y-x)/1e9}' >seconds
+ grep -Fq 'JOB DONE.' "$3.out"
+ if grep -Eiq 'convergence NOT achieved|root not converged|Error in routine|out of memory|DCU_FATAL|fall(ing)? back to CPU' "$3.out";then exit 4;fi
+}
+check_ph(){
+ local mode=$1 log=$1/ph.out
+ grep -Fq 'JOB DONE.' "$log"
+ test "$(grep -ic 'Convergence has been achieved' "$log")" -eq 7
+ grep -Eq 'convergence threshold += +1[.]0E-20' "$log"
+ grep -Eq 'number of k points= +35' "$log"
+ test -s "$mode/AgLi3H3.dyn"
+   for tag in V6 V8 V16;do grep -E "^$tag""_DEVICE BW gfx936" "$log";done
+   for tag in V8_CHECK V12_CHECK V16_CHECK V17_CHECK V18_CHECK V8_STATS V9_STATS;do grep -q "$tag " "$log";done
+   grep -E '^V15_BATCH .*used_fft=[1-9]' "$log"
+ awk '/freq .*THz.*cm-1/{if($(NF-1)!~/^-?[0-9]+[.][0-9]+$/)exit 1;print $(NF-1);n++} END{if(n!=21)exit 1}' "$log" >"$mode/freq"
+ awk -v m="$mode" -v t="$(cat "$mode/seconds")" '
+ $1=="cgsolve" && $2==":" && /WALL/ {
+   x=$0;sub(/^.*CPU +/,"",x);sub(/ +WALL.*$/,"",x);gsub(/ /,"",x)
+   if(x!~/^([0-9]+h)?([0-9]+m)?[0-9]+([.][0-9]+)?s$/)exit 2
+   if(split(x,y,"h")==2){h=y[1];x=y[2]}
+   if(split(x,z,"m")==2){mm=z[1];x=z[2]}
+   cg=h*3600+mm*60+x;calls=$(NF-1)+0
+ }
+ END{if(cg<=0||t<=0||calls<=0)exit 2;printf "%s\t%.4f\t%.2f\t%d\t%.4f\n",m,t,cg,calls,1000*cg/calls}' "$log" |tee -a summary.tsv
+}
+printf 'mode\tcpu_calls\tgpu_calls\tcross_checks\tresidual_checks\tmax_scaled_error\thpsi_pot_s\n' >potential.tsv
+export BW33_CACHE=1
+printf 'mode\tph_wall_s\tcg_s\tcg_calls\tcg_ms_per_call\n' >summary.tsv
+printf 'mode\tstage_s\tph_s\tfinish_s\ttotal_s\tdavcio_s\twrite_rec_s\tcache_s\n' >io.tsv
+printf 'mode\top\tunit\tcalls\tlogical_bytes\twall_s\n' >units.tsv
+printf 'mode\tget_save_calls\tget_save_GB\tget_save_s\tdavcio_calls\tdavcio_GB\tdavcio_s\tpeak_RSS_MiB\n' >buffers.tsv
+printf 'mode\tdevice_calls\tbatched_ffts\tdevice_s\tchecks\tmax_abs\tmax_rel\n' >dv37.tsv
+for mode in off on;do
+ export BW35_LOC=on
+ export BW37_DV=$mode
+ echo "Starting $mode $(date)"
+ mkdir "$mode"
+ sed '/^[[:space:]]*&inputph/a\ reduce_io=.true.' ph.in >"$mode/ph.in"
+ grep -Fq 'reduce_io=.true.' "$mode/ph.in"
+ sed '/reduce_io=/d' "$mode/ph.in" |cmp - ph.in
+ mkdir "$scratch/$mode"
+ ln -s "$scratch/$mode" "$mode/tmp"
+ begin=$(date +%s%N)
+ cp -a "$prev/scf/tmp/AgLi3H3.save" "$mode/tmp/"
+ (cd "$mode";sha256sum --quiet -c ../scf.sha256)
+ before=$(date +%s%N)
+ (cd "$mode";timed 750 "$run/bw37.x" ph)
+ test -L "$mode/tmp"
+ test "$(readlink "$mode/tmp")" = "$scratch/$mode"
+ mkdir -p "$mode/staged/_ph0"
+ cp -a "$scratch/$mode/_ph0/AgLi3H3.phsave" "$mode/staged/_ph0/"
+ unlink "$mode/tmp"
+ mv "$mode/staged" "$mode/tmp"
+ end35=$(date +%s%N)
+ check_ph "$mode"
+ awk -v m="$mode" 'BEGIN{OFS="\t"}$1=="BW37_IO"{print m,$2,$3,$4,$5,$6}' "$mode/ph.out" >>units.tsv
+ awk -v m="$mode" '
+ $1=="BW37_RSS_KiB"{rss=$2}
+ $1=="BW37_IO" && ($2=="get"||$2=="save"){b+=$4;bb+=$5;bt+=$6}
+ $1=="BW37_IO" && ($2=="read"||$2=="write"){d+=$4;db+=$5;dt+=$6}
+ END{if(rss<=0||b<=0||bb<=0)exit 40
+ printf "%s\t%d\t%.5f\t%.5f\t%d\t%.5f\t%.5f\t%.2f\n",m,b,bb/1e9,bt,d,db/1e9,dt,rss/1024
+ }' "$mode/ph.out" |tee -a buffers.tsv
+ awk -v mode="$mode" '
+ $1=="BW35_CPU"{cpu++}
+ $1=="BW35_GPU"{gpu++;keys[$3]=1}
+ $1=="BW35_CHECK"{ch++;verified[$2]=1;if($3+0>mx)mx=$3+0}
+ $1=="V8_CHECK"{res++}
+ $1=="h_psi:pot" && /WALL/ {
+   x=$0;sub(/^.*CPU +/,"",x);sub(/ +WALL.*$/,"",x);gsub(/ /,"",x)
+   if(x!~/^([0-9]+m)?[0-9]+([.][0-9]+)?s$/)exit 39
+   parts=split(x,fields,"m");wall=(parts==2?60*fields[1]:0)+fields[parts];calls=$(NF-1)+0
+ }
+ END{
+ if(res!=278||calls!=res||wall<=0)exit 35
+ {
+   if(gpu!=calls||cpu||ch<1||mx>1e-10)exit 37
+   for(k=1;k<=35;k++)if(!keys[k]||!verified[k])exit 38
+ }
+ printf "%s\t%d\t%d\t%d\t%d\t%.4e\t%.3f\n",mode,cpu,gpu,ch,res,mx,wall
+ }' "$mode/ph.out" |tee -a potential.tsv
+ grep -E "^V33_CACHE enabled=1 " "$mode/ph.out"
+ awk -v m="$mode" -v a="$begin" -v b="$before" -v c="$end35" -v ph="$(cat "$mode/seconds")" '
+ $1=="davcio" || $1=="write_rec" {
+  x=$0;sub(/^.*CPU +/,"",x);sub(/ +WALL.*$/,"",x);gsub(/ /,"",x)
+  if(x!~/^([0-9]+m)?[0-9]+([.][0-9]+)?s$/)exit 2
+  n=split(x,z,"m");t[$1]=(n==2?60*z[1]:0)+z[n]
+ }
+ /^V33_CACHE /{
+  ncache++;split($0,y,/[ =]+/);cache=y[17]
+  if(y[3]!=1||y[7]<1||y[11]<1||y[5]!=y[7]+y[9]+y[11])bad=1
+ }
+ END{
+  if(ncache!=1||bad||cache<=0||!("write_rec" in t)||c<=a)exit 5
+  printf "%s\t%.4f\t%.4f\t%.4f\t%.4f\t%s\t%.2f\t%.4f\n",m,(b-a)/1e9,ph,(c-b)/1e9-ph,(c-a)/1e9,(("davcio" in t)?t["davcio"]:"NA"),t["write_rec"],cache
+ }' "$mode/ph.out" |tee -a io.tsv
+ awk -F'[ =]+' '
+ /^V30_MIX /{mix++;sp=$3;ck=$5;corr=$7;v=$9;m=$11}
+ /^V8_STATS /{stats++;n=$3;ops=$5}
+ /^V30_RESIDUAL /{res++;if($3!~/^[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$/||$3+0>=1||$5!=0||$7!="1e-5")bad=1}
+ END{if(bad||mix!=1||res!=1||stats!=1||n<=0||m!=n||v!=n||ck!=corr+n||sp<=0||ops!=sp+ck+n)exit 6}' "$mode/ph.out"
+ awk -v m="$mode" '
+ /^BW37_DV /{
+  for(i=1;i<=NF;i++){p=index($i,"=");if(p){k=substr($i,1,p-1);v[k]=substr($i,p+1)}}
+  calls=v["calls"]+0;ffts=v["ffts"]+0;sec=v["seconds"]+0;seen=1
+ }
+ /^BW37_DV_CHECK /{
+  if(NF!=7)exit 14
+  checks++;if($4+0>abs)abs=$4+0;if($5+0>rel)rel=$5+0
+ }
+ END{
+  if(m=="off"){if(seen||checks)exit 12}
+  else if(!seen||calls!=84||ffts!=calls*7||sec<=0||checks<3||rel>1e-9)exit 14
+  printf "%s\t%d\t%d\t%.6f\t%d\t%.6e\t%.6e\n",m,calls,ffts,sec,checks,abs,rel
+ }' "$mode/ph.out" |tee -a dv37.tsv
+done
+printf 'mode\tdv_cpu_s\tdv_wall_s\tcalls\n' >dv_timers.tsv
+for mode in off on;do awk -v m="$mode" '
+ $1=="dv_of_drho"{
+  for(i=1;i<=NF;i++){
+   if($i=="CPU"){cpu=$(i-1);gsub(/s$/,"",cpu)}
+   if($i=="WALL"){wall=$(i-1);gsub(/s$/,"",wall)}
+   if($i=="("){calls=$(i+1);gsub(/[^0-9]/,"",calls)}
+  }
+ }
+ END{if(calls<=0)exit 15;printf "%s\t%.4f\t%.4f\t%d\n",m,cpu+0,wall+0,calls}
+ ' "$mode/ph.out" |tee -a dv_timers.tsv;done
+paste off/freq on/freq |awk 'BEGIN{print "mode\toff\ton\tabs_delta_cm-1"}{d=$1-$2;if(d<0)d=-d;if(d>max)max=d;print NR"\t"$1"\t"$2"\t"d}END{print "Max delta",max+0 >"/dev/stderr";if(NR!=21||max>0.100000001)exit 6}' >pair.tsv
+ bash compare37.sh |tee matrix-check.tsv
+awk 'NR==2{p=$3;t=$5}NR==3{printf "PH saved %.4fs speedup %.4fx, staged saved %.4fs speedup %.4fx\n",p-$3,p/$3,t-$5,t/$5}' io.tsv
+awk 'NR==3{printf "DV calls %d, batched FFTs %d, device %.3fs, checks %d, max rel %.3e\n",$2,$3,$4,$5,$7}' dv37.tsv
+echo PASS_BW37_888

@@ -1,15 +1,31 @@
-# DM-QE DCU (BW-port) optimizations V38–V44
+# DM-QE DCU port and optimizations (V1–V44)
 
 Patches, launch scripts and measurement tables for running the Discovered Materials
 Quantum ESPRESSO GPU patch (QE 8.0dev, commit 45962378) on Hygon DCU / Z100SM-class
-accelerators at Sugon (BW partition), ported from the earlier CUDA implementation.
+accelerators at Sugon, beginning with the Z100SM (`wzhdnormal`, DTK 26.10) port and
+continuing with the BW partition (`hx1hdnormal`) optimization series.
 
 The port replaces CUDA Fortran / cuBLAS / cuFFT calls in the DFPT hot paths with
 HIP/rocBLAS/hipFFT equivalents (a `hip` runtime shim) and wires them into the QE
-`ph.x` binary through linker `--wrap` shims. Versions V38–V44 are the DCU-side
-optimizations made on top of the port; each lives in `bw-port/Vxx/`.
+`ph.x` binary through linker `--wrap` shims.
 
-## Versions
+## What is in this repository
+
+| Path | Contents |
+|---|---|
+| `dcu-port/slurm/` | Z100SM era: one self-contained Slurm script per version, `qe-agli-v9.slurm` … `qe-agli-v30-888.slurm` (plus `v16a-888`) |
+| `dcu-port/helpers/` | `submit888.sh`, `submit888-gcc93.sh`, `PROJECT-DCU.md` (project notes) |
+| `bw-port/V31` … `bw-port/V37/` | BW partition early series: `bw31.sh` … `bw37.sh` with their `*.c/*.cpp/*.f90` helpers and measurement CSVs |
+| `bw-port/V38` … `bw-port/V44/` | BW partition optimization series (same format, off/on two-arm jobs) |
+| `bw-port/BW38-40.csv`, `BW41-43.csv`, `BW41-44.csv` | per-module wall-time tables for V38–V44 |
+| `bw-port/V41-44-NOTES.md` | per-version notes and pitfalls for V41–V44 |
+| `bw-port/Ag888/`, `bw-port/implement-stage/` | AgLi3H3 test-case inputs (`pw.in`, `ph.in`, checksums) and V32 stage notes |
+| `docs/HISTORY.md` | version-by-version history V1 → V44 and reading caveats |
+| `docs/CODE-REVIEW.md` | review workflow (in-session `/review`, PR CI, CODEOWNERS) |
+| `docs/token-report.md` | analysis of how tokens were spent in the driving DSH session |
+| `.github/workflows/review-gates.yml` | CI: `bash -n`, Python syntax, no binaries, CSV well-formedness |
+
+## Performance at a glance (BW partition, AgLi3H3 8×8×8 Γ, single DCU, 1 MPI rank)
 
 | ver | change | off s | on s | saved |
 |---|---|---:|---:|---:|
@@ -21,33 +37,21 @@ optimizations made on top of the port; each lives in `bw-port/Vxx/`.
 | V43 | V41 + V42 | 139.69 | 132.90 | 6.79 |
 | **V44** | content-keyed device cache of the dvscf potential field + per-k `h_prec` cache | 131.21 | **127.41** | **3.80** |
 
-Test system: AgLi3H3, 8x8x8 k mesh, Gamma-point phonon, tr2_ph=1e-20, single DCU,
-1 MPI rank. "off/on" are two arms of the same job; wall time is the QE `PHONON`
-timer. See `bw-port/BW41-44.csv`, `BW38-40.csv` for per-module timings.
+"off/on" are two arms of the same job; wall time is the QE `PHONON` timer, `tr2_ph=1e-20`.
+Numeric check for every V41–V44 arm pair: `dynmat` max abs delta ≤ 7.5e-8, phonon
+frequency max delta ≤ 7e-4 cm⁻¹, CG residuals re-verified, all 7 irreps converged.
+For V31–V37 (no uniform two-arm scheme yet) see `docs/HISTORY.md`.
 
-Numeric check for every arm pair: local `dynmat` max abs delta <= 7.6e-8, phonon
-frequency max delta <= 0.0007 cm^-1, CG residuals re-verified, all 7 irreps converged.
+## Running the scripts
 
-## Layout
-
-```
-bw-port/
-  V38 ... V44/      self-contained submit+build+run script (`bwXX.sh`) and its sources
-  BW38-40.csv       per-module timings, V38-V40
-  BW41-44.csv       per-module timings and accuracy deltas, V41-V44
-  V41-44-NOTES.md   per-version notes and pitfalls
-  README.txt        original migration notes
-.github/workflows/  CI: shell syntax + source sanity checks on every push/PR
-```
-
-The `bwXX.sh` scripts are the exact scripts executed on the cluster (jobs 1465002,
-1464998, 1465008, 1465308, 1465279, 1465321, 1465400); they contain local absolute
-paths (`/public/home/acgxsgpyqn/DM-QE-DCU`, `/public/software/compiler/rocm/dtk-26.10`).
-Adapt them before reuse.
+The `bwXX.sh` scripts are the exact scripts executed on the cluster (jobs 1455120 …
+1465400); they contain local absolute paths (`/public/home/acgxsgpyqn/DM-QE-DCU`,
+`/public/software/compiler/rocm/dtk-26.10`) and expect the V30 link template in
+`Ag888-BW321-1455648.*`. Adapt them before reuse. The Z100SM Slurm scripts target
+`wzhdnormal` with `--gres=dcu:1` and load `compiler/dtk/26.10` modules.
 
 ## Not in this repository
 
 Object files, QE source tarballs, SCF wavefunctions, force/dynmat arrays and the
 large result archives stay on the cluster / local disk. The original DM-QE source is
 by Discovered Materials: https://github.com/discovered-materials/dm_qe
-```

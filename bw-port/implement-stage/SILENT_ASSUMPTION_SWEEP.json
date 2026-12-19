@@ -1,0 +1,8 @@
+[
+  {"site":"bw-probe.sh · types / gres / hipGetDeviceCount","decision":"按 GRES 名称申请一张卡，将唯一可见 HIP 设备视作获配的 BW。","why_it_matters":"忽略设备子类型，未核对设备身份。混合分区可能在其他型号上通过，未隔离可见设备的节点可能误报失败。","class":"interface"},
+  {"site":"bw-probe.sh · try_stack","decision":"仅尝试默认环境和三个匹配名称的模块，假定 hipcc、SDK 目录及 hipFFT 头文件布局符合脚本约定。","why_it_matters":"失败只说明这些组合未通过。Fortran BLAS 失败仍允许输出 PASS_BW_HIP_FFT。","class":"interface"},
+  {"site":"bw-probe.sh · test<T>","decision":"以 48³ 原位复数正逆变换的最大绝对误差验证 FFT，单精度阈值 1e-4，双精度 1e-10。","why_it_matters":"互相抵消的方向或排列错误可能通过，测试未覆盖实际计算的其他尺寸和批处理。","class":"semantic"},
+  {"site":"school-A800.sh · run()","decision":"用固定日志短语判断 GPU、精度和收敛状态，整份日志出现一次收敛提示即满足该项。","why_it_matters":"日志版本变化可能误报失败，部分子任务未收敛或未识别的 CPU 回退可能漏检。","class":"interface"},
+  {"site":"school-A800.sh · freq / delta","decision":"按输出顺序配对 21 个有限频率，未设差异验收阈值。","why_it_matters":"模式交换时序号未必对应同一振动模式。PAIR COMPLETE 只表示比较完成，不能证明精度达标。","class":"semantic"},
+  {"site":"school-A800.sh · elapsed.tsv / dp,mixed","decision":"固定先双精度后混合精度，各计时一次，计入启动和文件读写。","why_it_matters":"缓存预热及运行波动可能影响耗时差，单次结果不足以归因于精度切换。","class":"semantic"}
+]

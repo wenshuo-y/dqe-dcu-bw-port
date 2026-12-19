@@ -1,0 +1,1 @@
+BW vendor unknown, require unique GRES and one visible HIP device. Inspect model and host libraries separately. Default plus three module candidates only. FFT 48^3 checks roundtrip, 1e-4 SP and 1e-10 DP. School launcher per local example. Fixed DP then mixed once with banner tests and ordered frequency differences, no accuracy verdict. Remote validation pending.
