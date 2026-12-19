@@ -54,11 +54,11 @@ CG 求解器的瓶颈逐渐从算力转成主机↔显存传输。**
 7 个不可约表示全部收敛、`JOB DONE.`、CG 残差复核、`dynmat` 逐元素最大差 ≤ 1e-6、
 21 个频率最大差 ≤ 0.1 cm⁻¹。V41–V44 的实测：dynmat ≤ 7.5e-8，频率 ≤ 6.6e-4 cm⁻¹。
 
-| V45 | 1466662 | 129.46 → **121.13**（−6.4%） | CG basis/势快照校验由每次全量 memcmp 改为 8 点采样+每 256 次全量复核；CG 包装器数组改 SAVE 常驻不再每次 allocate |
+| V45 | 1466662 | 128.25 → **120.35**（−6.16%） | CG basis/势快照校验由每次全量 memcmp 改为 8 点采样+每 256 次全量复核；CG 包装器数组改 SAVE 常驻不再每次 allocate |
 
 V45 细节：`cg45.cpp`（V30 的 cg30.cpp 加采样校验，`BW45_CHECK=on` 走采样、off 走原全量）；
 `cg21-45.f90` 包装器（`BW45_WRAP=on` 时数组 SAVE 常驻 + 数组化有限性检查，off 时保持原 allocate 行为并在结束时 deallocate）。
-实测 `V19_CACHE ... seconds` 5.88 → 0.19 s，`cgsolve` 83.87 → 76.91 s，`V8_STATS` 72.65 → 64.34 s，
+实测 `V19_CACHE ... seconds` 5.88 → 0.19 s，`cgsolve` 83.87 → 76.91 s，`V8_STATS` 72.65 → 64.34 s，（外部墙钟 129.46 → 121.13 s），
 两臂 `V8_STATS bytes` 一致（56.05 GB），dynmat 最大差 2.42e-8、频率最大差 1.45e-4 cm⁻¹。
 中途两次失败已修正：off 臂 pointer 数组未释放导致 OOM（补 deallocate）；SAVE 数组在 k 点切换 n 变化时未重分配
 导致 solve #32 残差超限（加尺寸变化重分配）；局部势采样索引用了 Z 步长越界（改 `grid-2`）。

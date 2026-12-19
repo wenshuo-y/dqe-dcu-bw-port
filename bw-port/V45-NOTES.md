@@ -4,9 +4,11 @@ Job 1466662 (pass). BW partition, AgLi3H3 8x8x8 Gamma, 1 DCU, 1 MPI rank.
 
 | arm | PHONON wall | cgsolve | V19/V45_CACHE seconds | V8_STATS seconds |
 |---|---:|---:|---:|---:|
-| off | 129.46 s | 83.87 s | 5.883 | 72.649 |
-| on | 121.13 s | 76.91 s | 0.191 | 64.340 |
-| saved | 8.33 s (-6.4%) | 6.96 s | 5.69 s | 8.31 s |
+| off | 128.25 s | 83.87 s | 5.883 | 72.649 |
+| on | 120.35 s | 76.91 s | 0.191 | 64.340 |
+| saved | 7.90 s (-6.16%) | 6.96 s | 5.69 s | 8.31 s |
+
+(PHONON timer; external wall-clock incl. setup: 129.46 → 121.13 s = -8.33 s.)
 
 Accuracy vs off: dynmat max abs delta 2.42e-8, phonon frequency max delta 1.45e-4 cm^-1,
 CG residual checks 8820/8820, V30 mix checks 8881 vs 8875, all 7 irreps converged.

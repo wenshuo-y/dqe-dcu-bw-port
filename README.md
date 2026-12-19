@@ -36,7 +36,7 @@ HIP/rocBLAS/hipFFT equivalents (a `hip` runtime shim) and wires them into the QE
 | V42 | `incdrhoscf`: accumulate `drhoscf` in device memory, flush at end of `sternheimer_kernel` | 140.15 | 134.18 | 5.98 |
 | V43 | V41 + V42 | 139.69 | 132.90 | 6.79 |
 | **V44** | content-keyed device cache of the dvscf potential field + per-k `h_prec` cache | 131.21 | **127.41** | **3.80** |
-| **V45** | sampled validation of the cached CG basis/potential (memcmp → 8 samples + full audit every 256 calls) + persistent CG arrays (no per-call allocate) | 129.46 | **121.13** | **8.33** |
+| **V45** | sampled validation of the cached CG basis/potential (memcmp → 8 samples + full audit every 256 calls) + persistent CG arrays (no per-call allocate) | 128.25 | **120.35** | **7.90** |
 
 "off/on" are two arms of the same job; wall time is the QE `PHONON` timer, `tr2_ph=1e-20`.
 Numeric check for every V41–V45 arm pair: `dynmat` max abs delta ≤ 7.5e-8, phonon
