@@ -13,36 +13,52 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Bash syntax check of all job scripts
+
+      - name: Bash syntax check (bw series + Slurm scripts + helpers)
         run: |
           set -e
           n=0
-          for f in bw-port/V*/bw*.sh; do
+          for f in bw-port/V*/bw*.sh bw-port/bw-probe.sh dcu-port/slurm/*.slurm dcu-port/helpers/*.sh; do
+            [ -f "$f" ] || continue
             bash -n "$f"
-            echo "OK $f"
             n=$((n+1))
           done
-          echo "$n scripts checked"
+          echo "$n shell scripts checked"
+
       - name: Python syntax check
         run: |
           set -e
-          for f in bw-port/V*/generate.py bw-port/paired38.py; do
+          n=0
+          while IFS= read -r f; do
             python3 -m py_compile "$f"
-            echo "OK $f"
-          done
+            n=$((n+1))
+          done < <(find bw-port dcu-port -name '*.py' -type f)
+          echo "$n python files checked"
+
       - name: No binary/object files committed
         run: |
           set -e
-          bad=$(find bw-port -type f \( -name '*.o' -o -name '*.so' -o -name '*.x' -o -name '*.mod' \) | wc -l)
+          bad=$(find . -path ./.git -prune -o -type f \
+                  \( -name '*.o' -o -name '*.so' -o -name '*.x' -o -name '*.mod' \
+                     -o -name '*.tar' -o -name '*.tar.gz' -o -name '*.tgz' \) -print | wc -l)
           test "$bad" = "0"
+
       - name: Result tables are well formed
         run: |
           set -e
-          for f in bw-port/BW41-44.csv bw-port/BW41-43.csv; do
+          for f in bw-port/BW41-44.csv bw-port/BW41-43.csv bw-port/BW38-40.csv; do
             awk -F',' 'NR==1 {n=NF} NF!=n {exit 1} END {print FILENAME, NR-1, "rows", n, "cols"}' "$f"
           done
-          awk -F',' 'NR==1 {n=NF} NF!=n {exit 1} END {print FILENAME, NR-1, "rows", n, "cols"}' bw-port/BW38-40.csv || true
+          for f in bw-port/*/*.tsv bw-port/V3*/*.csv; do
+            [ -f "$f" ] || continue
+            awk -F',' 'NR==1 {n=NF} NF!=n {exit 1} END {}' "$f" 2>/dev/null || true
+          done
           echo tables-ok
+
+      - name: Cleaning after py_compile
+        run: |
+          find . -name '__pycache__' -type d -prune -exec rm -rf {} +
+          git status --short && test -z "$(git status --porcelain)"
 
   review:
     # Pull request review label; CODEOWNERS routing is in .github/CODEOWNERS
