@@ -1,4 +1,4 @@
-# DM-QE DCU port and optimizations (V1–V47)
+# DM-QE DCU port and optimizations (V1–V50)
 
 Patches, launch scripts and measurement tables for running the Discovered Materials
 Quantum ESPRESSO GPU patch (QE 8.0dev, commit 45962378) on Hygon DCU / Z100SM-class
@@ -16,13 +16,13 @@ HIP/rocBLAS/hipFFT equivalents (a `hip` runtime shim) and wires them into the QE
 | `dcu-port/slurm/` | Z100SM era: one self-contained Slurm script per version, `qe-agli-v9.slurm` … `qe-agli-v30-888.slurm` (plus `v16a-888`) |
 | `dcu-port/helpers/` | `submit888.sh`, `submit888-gcc93.sh`, `PROJECT-DCU.md` (project notes) |
 | `bw-port/V31` … `bw-port/V37/` | BW partition early series: `bw31.sh` … `bw37.sh` with their `*.c/*.cpp/*.f90` helpers and measurement CSVs |
-| `bw-port/V38` … `bw-port/V47/` | BW partition optimization series (same format, off/on two-arm jobs) |
-| `bw-port/BW38-40.csv`, `BW41-43.csv`, `BW41-44.csv`, `BW41-45.csv`, `BW41-47.csv` | per-module wall-time tables for V38–V47 |
+| `bw-port/V38` … `bw-port/V50/` | BW partition optimization series (same format, off/on two-arm jobs) |
+| `bw-port/BW38-40.csv`, `BW41-43.csv`, `BW41-44.csv`, `BW41-45.csv`, `BW41-47.csv`, `BW41-50.csv` | per-module wall-time tables for V38–V50 |
 | `bw-port/V41-44-NOTES.md` | per-version notes and pitfalls for V41–V44 |
 | `bw-port/V45-vs-A800.csv`, `docs/V45-vs-A800.md` | V45 vs A800 per-module timing comparison and remaining-gap analysis |
 | `docs/V46-V55-PLAN.md` | V46–V55 plan: same-name small items first, then structural items |
 | `bw-port/Ag888/`, `bw-port/implement-stage/` | AgLi3H3 test-case inputs (`pw.in`, `ph.in`, checksums) and V32 stage notes |
-| `docs/HISTORY.md` | version-by-version history V1 → V47 and reading caveats |
+| `docs/HISTORY.md` | version-by-version history V1 → V50 and reading caveats |
 | `docs/CODE-REVIEW.md` | review workflow (in-session `/review`, PR CI, CODEOWNERS) |
 | `docs/token-report.md` | analysis of how tokens were spent in the driving DSH session |
 | `.github/workflows/review-gates.yml` | CI: `bash -n`, Python syntax, no binaries, CSV well-formedness |
@@ -41,6 +41,8 @@ HIP/rocBLAS/hipFFT equivalents (a `hip` runtime shim) and wires them into the QE
 | **V45** | sampled validation of the cached CG basis/potential (memcmp → 8 samples + full audit every 256 calls) + persistent CG arrays (no per-call allocate) | 128.25 | **120.35** | **7.90** |
 | **V46** | run19 leading-dimension zero-copy (drop pre/xx/bb + x copies) + V8_CHECK cadence 32→128 + sampled batch9 hit-check | 128.36 | **113.28** | **15.08** |
 | **V47** | V46 + per-(ik,iq) cache of the ortho weight matrix w + V8_CHECK cadence 128→512 | 111.82 | **110.32** | **1.50** |
+| **V49** | trimmed host copies (batch9 mode0 d2h rows + V33 init_us_2 hit copy only n rows) | 113.09 | **109.79** | **3.30** |
+| **V50** | fused orthogonalize inside run19 (device zgemm on the cached evq block, rocblas) | 109.82 | **106.99** | **2.83** |
 
 "off/on" are two arms of the same job; wall time is the QE `PHONON` timer, `tr2_ph=1e-20`.
 Numeric check for every V41–V47 arm pair: `dynmat` max abs delta ≤ 7.5e-8, phonon

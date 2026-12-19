@@ -1,4 +1,4 @@
-# 版本沿革（V1 → V47）
+# 版本沿革（V1 → V50）
 
 DM-QE 的 DCU（海光 Z100SM / gfx906）移植与优化分两大阶段。所有时间均为对应作业日志里 QE
 自己报告的值；不同阶段换了算例和网格，**跨阶段不能直接相减**。
@@ -70,6 +70,12 @@ V46/V47 细节：V46 = 三项独立开关（BW46_ZC/CHK/SAMP）打包；V47 的 
 V46 途中修过：BW45_* 环境变量名没跟着改（error stop 'BW45_WRAP missing'）、V44_POT 调用数 9098→8891（V8_CHECK 减少 207 次连带少 207 次 batch9 mode0 调用）、V8_CHECK 期望数随步长变 。
 V47 途中修过：BW35_GPU 的 35 个 key 覆盖检查在 20 次复核下不成立（放宽 on 臂）；锁页（hipHostRegister）导致表示切换时崩溃（1470 次 solve 处），已禁用。
 精度：V46 dynmat 最大差 3.4e-9 / 频率 9.7e-5 cm⁻¹；V47 1.4e-8 / 1.1e-4 cm⁻¹；V8_CHECK、V30_MIX、V30_RESIDUAL 全过。
+
+| V49 | 1471418 | 113.09 → **109.79**（−2.9%） | batch9 mode0 的 d2h 回传按 n 行（2D拷贝，跳掉 ld−n 行 padding）+ V33 init_us_2 缓存命中只拷 n 行；V49_TRIM copies=8840 bytes=16.06 GB、V33_TRIM copies=3534 bytes=18.8 GB |
+| V50 | 1472477 | 109.82 → **106.99**（−2.6%） | 融合正交化：orthogonalize 不再调 apply41，改由 ortho50_set 把 w/occ 和 evq 块交进 cg45；run19 进入时在设备端用 rocblas_zgemm 做 E·P − occ·y 投影（与 apply41 完全同式，参考校验 err 3.2e-15）。V41_ORTHO 从 8820 次降到 1 次；ortho 7.92→4.84 s |
+
+V49/V50 途中：V48 的 RAM 记录缓存（get/save_buffer）实测变慢（on 112.64 vs off 110.69）→ 弃用，未进 V50 基线。
+V50 修过 5 个问题：BW47_ 旧环境名残留（error stop）、正交化需要 nbnd=20 列而 basis19 只有 occ=18 列 → 单独缓存 E50(n×nbnd, ld=npwx)、V8_CHECK 检查点用的是未投影的 host b（加 b50_get 回读）、b50_get 在第一次未融合调用时退出（改为返回状态回退）、融合公式符号（apply41 给的是 -(P_c^+ y)，初版写成 occ·y−E·P → CG 迭代 8820→14385 次，改回 E·P−occ·y 后恢复 8820）。
 
 ## 各阶段口径差异（读表时注意）
 
