@@ -11,9 +11,11 @@
    每次 push/PR 自动跑 bash 语法检查、python 语法检查、禁止提交二进制文件的检查。
    若需要真正的“模型审查”，在 GitHub 上加一个 `anthropics/claude-code-action` 或
    `openai/codex-action` 的 workflow，把 `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` 放进 repo secrets。
-3. **分支保护 + CODEOWNERS** —— 建好仓库后在 GitHub Settings → Branches 给 `main`
-   加规则：要求 1 个 approve、要求 CI 通过、禁止直接 push；把 `.github/CODEOWNERS`
-   里的占位符换成你的 GitHub 用户名。
+3. **分支保护 + CODEOWNERS** —— `.github/CODEOWNERS` 已指向仓库所有者 `@wenshuo-y`。
+   分支保护（要求 1 个 approve、要求 CI 通过、禁止直接 push）需要在 GitHub Settings → Branches →
+   `main` → Add branch protection rule 里手动添加。私有仓库在免费账户下此 API 返回
+   `Upgrade to GitHub Pro or make this repository public to enable this feature.`（已实测，2026-12-19），
+   需要 Pro 或把仓库设为 public；或者至少用 “Require status checks to pass” 的 Ruleset 版本。
 
 ## 建议的审查要点（针对本仓库 bw-port 改动）
 
