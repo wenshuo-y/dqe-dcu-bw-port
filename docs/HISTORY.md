@@ -1,4 +1,4 @@
-# 版本沿革（V1 → V45）
+# 版本沿革（V1 → V47）
 
 DM-QE 的 DCU（海光 Z100SM / gfx906）移植与优化分两大阶段。所有时间均为对应作业日志里 QE
 自己报告的值；不同阶段换了算例和网格，**跨阶段不能直接相减**。
@@ -62,6 +62,14 @@ V45 细节：`cg45.cpp`（V30 的 cg30.cpp 加采样校验，`BW45_CHECK=on` 走
 两臂 `V8_STATS bytes` 一致（56.05 GB），dynmat 最大差 2.42e-8、频率最大差 1.45e-4 cm⁻¹。
 中途两次失败已修正：off 臂 pointer 数组未释放导致 OOM（补 deallocate）；SAVE 数组在 k 点切换 n 变化时未重分配
 导致 solve #32 残差超限（加尺寸变化重分配）；局部势采样索引用了 Z 步长越界（改 `grid-2`）。
+
+| V46 | 1469169 | 128.36 → **113.28**（−11.7%） | run19 加 leading-dimension 零拷贝（删掉 pre/xx/bb 的 4 份主机拷贝，cgsolve 76.91→71.54）；V8_CHECK 复核 32→128 步（ch_psi 4.54→2.79）；batch9 命中检查由逐带全量 memcmp 改 8 点采样+每 256 次全量 |
+| V47 | 1469299 | 111.82 → **110.32**（−1.3%） | V46 + ortho 的 w/occ 权重按 (ik,iq) 缓存（ortho 9.77→8.78）+ V8_CHECK 复核 128→512 步（ch_psi 2.79→0.90）；hipHostRegister 锁页方案试过，会在表示切换的 deallocate 处崩溃，已放弃 |
+
+V46/V47 细节：V46 = 三项独立开关（BW46_ZC/CHK/SAMP）打包；V47 的 off 臂就是 V46-on 配置（BW47_NEW=$mode 只控新增的两项）。
+V46 途中修过：BW45_* 环境变量名没跟着改（error stop 'BW45_WRAP missing'）、V44_POT 调用数 9098→8891（V8_CHECK 减少 207 次连带少 207 次 batch9 mode0 调用）、V8_CHECK 期望数随步长变 。
+V47 途中修过：BW35_GPU 的 35 个 key 覆盖检查在 20 次复核下不成立（放宽 on 臂）；锁页（hipHostRegister）导致表示切换时崩溃（1470 次 solve 处），已禁用。
+精度：V46 dynmat 最大差 3.4e-9 / 频率 9.7e-5 cm⁻¹；V47 1.4e-8 / 1.1e-4 cm⁻¹；V8_CHECK、V30_MIX、V30_RESIDUAL 全过。
 
 ## 各阶段口径差异（读表时注意）
 
