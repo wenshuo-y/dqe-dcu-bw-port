@@ -1,0 +1,1 @@
+Ag888 only. Both arms have V38 FFT, on also caches local fields. Account for one avoided inverse FFT per unverified hit. Compare same-node time and matrices.

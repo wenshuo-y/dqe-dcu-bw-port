@@ -1,0 +1,13 @@
+# build products / large cluster artifacts
+*.o
+*.so
+*.x
+*.mod
+*.tar.gz
+*.tgz
+*.tar
+*.csv.bak
+__pycache__/
+*.pyc
+.pnpm-store/
+node_modules/

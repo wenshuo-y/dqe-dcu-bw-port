@@ -1,0 +1,1 @@
+Only Ag888 fixed Gamma geometry, serial and unchanged lattice. Cache exact complex displacement keys with NLCC flag. Compare first hit per slot and periodic hits. Both arms use BW37 DV. Reject missing hits and mismatches.

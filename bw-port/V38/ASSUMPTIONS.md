@@ -1,0 +1,1 @@
+Ag888 serial single rank GNU ABI. Rho ffts single transform only, unpadded grids, existing CPU fallback for other types. HIP double complex 3D Z2Z normalization only on forward. Paired runs with V37 enabled. Validate independent CPU samples and matrices. No change to precision thresholds.

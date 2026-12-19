@@ -1,0 +1,49 @@
+name: review-gates
+
+on:
+  pull_request:
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bash syntax check of all job scripts
+        run: |
+          set -e
+          n=0
+          for f in bw-port/V*/bw*.sh; do
+            bash -n "$f"
+            echo "OK $f"
+            n=$((n+1))
+          done
+          echo "$n scripts checked"
+      - name: Python syntax check
+        run: |
+          set -e
+          for f in bw-port/V*/generate.py bw-port/paired38.py; do
+            python3 -m py_compile "$f"
+            echo "OK $f"
+          done
+      - name: No binary/object files committed
+        run: |
+          set -e
+          bad=$(find bw-port -type f \( -name '*.o' -o -name '*.so' -o -name '*.x' -o -name '*.mod' \) | wc -l)
+          test "$bad" = "0"
+      - name: Tab-separated result tables are well formed
+        run: |
+          set -e
+          awk -F'\t' 'NF<2 && NR>1 {exit 1}' bw-port/BW41-44.csv
+          echo tables-ok
+
+  review:
+    # Pull request review label; CODEOWNERS routing is in .github/CODEOWNERS
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+      - run: echo "CI passed. Request human review (see docs/CODE-REVIEW.md)."
